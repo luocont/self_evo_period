@@ -1378,8 +1378,81 @@
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   };
   const pnlClass = v => Number(v) > 0 ? "pos" : Number(v) < 0 ? "neg" : "";
+  const signedMoney = v => {
+    if (v === null || v === undefined || !isFinite(Number(v))) return "—";
+    const n = Number(v);
+    return `${n > 0 ? "+" : n < 0 ? "-" : ""}¥${Math.abs(n).toLocaleString("en-US", {
+      minimumFractionDigits: 2, maximumFractionDigits: 2,
+    })}`;
+  };
+
+  function renderPaperPnl(d) {
+    const box = $("tab-pnl");
+    if (!box) return;
+    if (!d || d.ok === false) {
+      box.innerHTML = `<div class="card"><div class="card-h"><span class="card-t">模拟券商 · 国内期货模拟盘</span></div>
+        <div class="reason" style="color:#fb7185">${esc((d && d.error) || "暂时无法读取模拟券商收益")}</div>
+        <div class="set-row" style="justify-content:flex-end"><button class="icon-btn" id="refreshPnl">重试</button></div></div>`;
+      const btn = $("refreshPnl");
+      if (btn) btn.onclick = () => loadPnl(true);
+      return;
+    }
+    const total = Number(d.total_pnl || 0);
+    const pos = d.position;
+    const position = pos ? `
+      <div class="pnl-grid">
+        <div class="pnl-stat"><span>方向 / 批次</span><b>${pos.side === "buy" ? "做多" : "做空"} · ${pnlMoney(pos.units, 2)} 批</b></div>
+        <div class="pnl-stat"><span>合并入场 / 当前价</span><b>${pnlMoney(pos.entry, 2)} / ${pnlMoney(pos.price, 2)}</b></div>
+        <div class="pnl-stat"><span>剩余浮动盈亏</span><b class="${pnlClass(pos.unrealized_pnl)}">${signedMoney(pos.unrealized_pnl)}</b></div>
+        <div class="pnl-stat"><span>已锁定盈亏</span><b class="${pnlClass(pos.locked_pnl)}">${signedMoney(pos.locked_pnl)}</b></div>
+      </div>` : `<div class="empty">当前空仓，等待模拟券商成交。</div>`;
+    const rows = (d.recent_trades || []).map(row => `<tr>
+      <td>${pnlTime(row.time)}</td>
+      <td>${esc(row.symbol || "")} · ${esc(row.interval || "")}</td>
+      <td title="${esc(row.outcome || "")}">${esc((row.outcome || "已平仓").slice(0, 10))}</td>
+      <td class="num">${pnlSigned(row.result_R, 3)}R</td>
+      <td class="num ${pnlClass(row.pnl)}">${signedMoney(row.pnl)}</td></tr>`).join("")
+      || `<tr><td colspan="5" class="muted">暂无已结束的模拟交易</td></tr>`;
+    box.innerHTML = `
+      <div class="card">
+        <div class="card-h"><span class="card-t">模拟券商 · 国内期货模拟盘</span>
+          <span class="muted small">CNY · 内部记账</span></div>
+        <div class="pnl-value ${pnlClass(total)}">${signedMoney(total)}<span class="pnl-unit">CNY</span></div>
+        <div class="pnl-sub">
+          <span class="badge ${total > 0 ? "b-buy" : total < 0 ? "b-sell" : "b-hold"}">累计收益率 ${pnlSigned(d.return_pct, 4)}%</span>
+          <span class="muted small">更新于 ${pnlTime(d.updated_at)}</span>
+          <button class="icon-btn pnl-refresh" id="refreshPnl">刷新</button>
+        </div>
+        <div class="pnl-grid">
+          <div class="pnl-stat"><span>账户权益</span><b>¥${pnlMoney(d.equity, 2)}</b></div>
+          <div class="pnl-stat"><span>初始资金</span><b>¥${pnlMoney(d.initial_capital, 2)}</b></div>
+          <div class="pnl-stat"><span>已实现盈亏</span><b class="${pnlClass(d.realized_pnl)}">${signedMoney(d.realized_pnl)}</b></div>
+          <div class="pnl-stat"><span>当前浮动盈亏</span><b class="${pnlClass(d.unrealized_pnl)}">${signedMoney(d.unrealized_pnl)}</b></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><span class="card-t">模拟持仓</span>
+          <span class="muted small">${esc(d.position ? `${d.position.symbol} · ${d.position.interval}` : "")}</span></div>
+        ${position}
+      </div>
+      <div class="card">
+        <div class="card-h"><span class="card-t">模拟券商成交记录</span>
+          <span class="muted small">${d.trade_count || 0} 笔 · ${d.wins || 0} 胜 ${d.losses || 0} 负 ${d.flats || 0} 平</span></div>
+        <table class="pnl-flow">
+          <thead><tr><th>时间</th><th>合约</th><th>结果</th><th class="num">R</th><th class="num">盈亏</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div class="card"><div class="set-hint">${esc(d.note || "")}</div></div>`;
+    const btn = $("refreshPnl");
+    if (btn) btn.onclick = () => loadPnl(true);
+  }
 
   function renderPnl(d) {
+    if (d && d.kind === "paper_broker") {
+      renderPaperPnl(d);
+      return;
+    }
     const box = $("tab-pnl");
     if (!box) return;
     if (!d || d.ok === false) {
@@ -1450,20 +1523,22 @@
     const box = $("tab-pnl");
     if (!box) return;
     const id = ++pnlRequestId;
+    const paper = CFG.source === "cn_futures";
+    const title = paper ? "模拟券商 · 国内期货模拟盘" : "BINANCE TESTNET · 累计收益";
     if (!box.dataset.loaded) {
       box.dataset.loaded = "1";
-      box.innerHTML = `<div class="card"><div class="empty">正在读取币安虚拟盘累计收益…</div></div>`;
+      box.innerHTML = `<div class="card"><div class="empty">正在读取模拟盘累计收益…</div></div>`;
     }
     try {
-      const response = await fetch(`/api/binance-pnl${force ? "?force=1" : ""}`, { cache: "no-store" });
+      const response = await fetch(`/api/pnl${force ? "?force=1" : ""}`, { cache: "no-store" });
       if (!response.ok) throw new Error("收益接口请求失败");
       const data = await response.json();
       if (id !== pnlRequestId || !box.isConnected) return;
       renderPnl(data);
     } catch {
       if (id !== pnlRequestId || !box.isConnected) return;
-      box.innerHTML = `<div class="card"><div class="card-h"><span class="card-t">BINANCE TESTNET · 累计收益</span></div>
-        <div class="reason" style="color:#fb7185">读取币安虚拟盘收益失败，请检查服务器网络或 API 配置。</div>
+      box.innerHTML = `<div class="card"><div class="card-h"><span class="card-t">${title}</span></div>
+        <div class="reason" style="color:#fb7185">读取模拟盘收益失败，请检查服务器网络或模拟盘配置。</div>
         <div class="set-row" style="justify-content:flex-end"><button class="icon-btn" id="refreshPnl">重试</button></div></div>`;
       const btn = $("refreshPnl");
       if (btn) btn.onclick = () => loadPnl(true);

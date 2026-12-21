@@ -29,6 +29,7 @@ from sim.chart_data import _chart_data
 from . import binance_feed as F
 from . import binance_spot as SPOT
 from . import cn_futures_feed as CN
+from . import paper_broker as PAPER
 from . import heat as HEAT
 from . import mt5_feed as MT5
 from . import tradingview_feed as TV
@@ -1543,6 +1544,20 @@ class LiveEngine:
                 CARDS.save_cards(new_cards)
             except Exception as exc:
                 raise RuntimeError(f'经验卡写入失败，保留原局重试：{exc}') from exc
+        if self.source == "cn_futures" and ep.result_R is not None:
+            position = r.state.position if r.state is not None else None
+            units = float(getattr(position, "units", 1.0) or 1.0) if position else 1.0
+            try:
+                PAPER.BROKER.record_episode(
+                    ep.episode_id,
+                    symbol=self.symbol,
+                    interval=self.interval,
+                    outcome=ep.outcome or "已平仓",
+                    result_r=float(ep.result_R),
+                    units=units,
+                )
+            except Exception as exc:
+                raise RuntimeError(f"模拟券商账本写入失败，保留原局重试：{exc}") from exc
         with self.lock:
             if ep.result_R is not None and ep.episode_id not in self.pending_labels:
                 self.pending_labels.append(ep.episode_id)

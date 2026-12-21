@@ -21,6 +21,7 @@ from sim.config import CYCLES
 from web.card_browser import browse_cards, card_ranges
 from web.live import LiveEngine, saved_market
 from web import binance_broker as BNB
+from web import paper_broker as PAPER
 
 STATIC = Path(__file__).resolve().parent / "static"
 BINANCE_GUIDE = STATIC / "binance-guide"
@@ -155,6 +156,20 @@ def api_experience_card_ranges(source: str = "", symbol: str = "", interval: str
 
 @app.get("/api/binance-pnl")
 def api_binance_pnl(force: bool = False):
+    return JSONResponse(
+        BNB.BRIDGE.pnl_summary(force=force),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/pnl")
+def api_pnl(force: bool = False):
+    target = manager.selected()[1] if manager is not None else engine
+    if target.source == "cn_futures":
+        return JSONResponse(
+            PAPER.BROKER.engine_summary(target),
+            headers={"Cache-Control": "no-store"},
+        )
     return JSONResponse(
         BNB.BRIDGE.pnl_summary(force=force),
         headers={"Cache-Control": "no-store"},
