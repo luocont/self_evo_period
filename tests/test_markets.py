@@ -47,6 +47,39 @@ def test_migrate_checkpoint_and_restore_correct_market(factory):
     assert old.read_bytes() == b'new single checkpoint'
 
 
+def test_legacy_cn_gold_market_adds_copper_partner(tmp_path, monkeypatch):
+    monkeypatch.setattr(live, 'LIVE_EP_DIR', tmp_path / 'episodes')
+    monkeypatch.setattr(live, 'LIVE_CARDS_DIR', tmp_path / 'cards')
+    monkeypatch.setattr(live.LiveEngine, 'start', Mock())
+    monkeypatch.setattr(live.LiveEngine, 'stop', Mock())
+    single = tmp_path / '.live_settings.json'
+    single.write_text(json.dumps({
+        'source': 'cn_futures', 'symbol': 'AU0', 'interval': '5m',
+        'orderflow': False, 'heat_ai': False,
+    }), encoding='utf-8')
+    manager = markets.MarketManager(tmp_path / '.multi_settings.json',
+                                    single_settings_path=single)
+    assert list(manager.engines) == ['m1', 'm2']
+    assert markets._target(manager.engines['m1']) == ('cn_futures', 'AU0', '5m')
+    assert markets._target(manager.engines['m2']) == ('cn_futures', 'CU0', '5m')
+    assert manager.active == 'm1'
+
+
+def test_fresh_cn_install_watches_gold_and_copper(tmp_path, monkeypatch):
+    monkeypatch.setattr(live, 'LIVE_EP_DIR', tmp_path / 'episodes')
+    monkeypatch.setattr(live, 'LIVE_CARDS_DIR', tmp_path / 'cards')
+    monkeypatch.setattr(live.LiveEngine, 'start', Mock())
+    monkeypatch.setattr(live.LiveEngine, 'stop', Mock())
+    manager = markets.MarketManager(
+        tmp_path / '.multi_settings.json',
+        single_settings_path=tmp_path / '.missing-live-settings.json',
+    )
+    assert [markets._target(e) for e in manager.engines.values()] == [
+        ('cn_futures', 'AU0', '15m'),
+        ('cn_futures', 'CU0', '15m'),
+    ]
+
+
 def test_cartesian_limit_and_resume(factory):
     m = factory()
     assert m.active == 'm1' and not m.engines['m1'].orderflow_on and C.ATR_MULT == .3

@@ -15,6 +15,8 @@ from . import live, live_checkpoint
 SETTINGS_FILE = Path(__file__).with_name('.multi_settings.json')
 MAX_MARKETS = 12
 _FIELDS = ('source', 'symbol', 'interval')
+_CN_WATCH_PAIR = {'AU0': 'CU0', 'CU0': 'AU0'}
+_CN_DEFAULT_MARKETS = (('AU0', '15m'), ('CU0', '15m'))
 _RULES = {'atr_mult': ('ATR_MULT', float, .1, 3.),
           'min_tp1_atr': ('MIN_TP1_ATR', float, 0., 10.),
           'cards_per_side': ('CARDS_PER_SIDE', int, 1, 60)}
@@ -87,11 +89,24 @@ class MarketManager:
         self.lock = threading.RLock()
         self.engines = {}
         self.started = False
+        single_settings_path = Path(single_settings_path)
         first = not self.path.exists()
+        migrate_single = first and single_settings_path.exists()
         if first:
-            data = live.load_settings(single_settings_path)
+            data = live.load_settings(single_settings_path) if migrate_single else {}
             symbol, interval, source = live.saved_market(single_settings_path)
-            rows = [dict(id='m1', symbol=symbol, interval=interval, source=source)]
+            if migrate_single and source == 'cn_futures' and symbol in _CN_WATCH_PAIR:
+                rows = [
+                    dict(id='m1', symbol=symbol, interval=interval, source=source),
+                    dict(id='m2', symbol=_CN_WATCH_PAIR[symbol], interval=interval, source=source),
+                ]
+            elif not migrate_single and source == 'cn_futures':
+                rows = [
+                    dict(id=f'm{i}', symbol=sym, interval=iv, source=source)
+                    for i, (sym, iv) in enumerate(_CN_DEFAULT_MARKETS, 1)
+                ]
+            else:
+                rows = [dict(id='m1', symbol=symbol, interval=interval, source=source)]
         else:
             # 不把损坏的多路设置当作「首次使用」，以免回退到单路并覆盖原档。
             data = json.loads(self.path.read_text(encoding='utf-8-sig'))
@@ -106,14 +121,18 @@ class MarketManager:
             mid = row['id']
             if not isinstance(mid, str) or not re.fullmatch(r'm[1-9][0-9]*', mid) or mid in self.engines:
                 raise ValueError('监控 ID 无效或重复')
-            key = _restored_key(mid, _key(*(row[k] for k in _FIELDS)), migrating=first)
+            key = _restored_key(
+                mid,
+                _key(*(row[k] for k in _FIELDS)),
+                migrating=migrate_single and mid == 'm1',
+            )
             if key in keys:
                 raise ValueError('监控市场重复，请检查本地设置和存档')
             keys.add(key)
             self.engines[mid] = self._make(mid, key, paused=row.get('paused') is True)
         self.active = data.get('active') if data.get('active') in self.engines else next(iter(self.engines))
         self.next_id = max(int(data.get('next_id', 1)), max(int(k[1:]) for k in self.engines) + 1)
-        if first:
+        if migrate_single:
             self.engines['m1'].import_single_checkpoint()
         self._save()
 
